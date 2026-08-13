@@ -1,11 +1,15 @@
+import asyncio
 import datetime as dt
-from collections.abc import AsyncGenerator
+import typing as t
+from collections.abc import AsyncGenerator, Callable
+from datetime import timedelta as Δ
 
 import hikari
 from asyncstdlib import enumerate as aenumerate
 from nya_fmt import Formatter as Fmt
 
 from ...data import Data__
+from ...environment import testmode
 from ...get_logger import get_logger
 from ..bot import BOT
 from ..discord_logging import discord_log__user_banned_for_leaving
@@ -14,6 +18,30 @@ from ..settings import S
 logger = get_logger(__name__)
 
 fmt = Fmt()
+
+PENDING_BAN_TASKS: dict[tuple[int, int], asyncio.Task[None]] = {}
+
+
+@BOT.listen(hikari.MemberCreateEvent)
+async def cancel_pending_ban(ev: hikari.MemberCreateEvent) -> None:
+	task_key = (ev.guild_id, ev.user.id)
+	if task := PENDING_BAN_TASKS.get(task_key):
+		logger.info("User %d rejoined guild %d within the alloted grace period, cancelling the pending auto-ban task.", ev.user.id, ev.guild_id)
+		task.cancel()
+		PENDING_BAN_TASKS.pop(task_key, None)
+
+
+async def defer_by_aiosleeping(
+	# NOTE: do not pass a coroutine object, because it should be constructed only after its awaital is guaranteed, to not raise RuntimeWarnings if they are garbage collected unawaited
+	async_fn: Callable[[], t.Awaitable[None]],
+	*,
+	δ: Δ,
+) -> None:
+	try:
+		await asyncio.sleep(δ.total_seconds())
+		await asyncio.shield(async_fn())
+	except asyncio.CancelledError:
+		pass
 
 
 async def flatten_audit_log_entries(
@@ -89,17 +117,50 @@ async def on_member_delete(ev: hikari.MemberDeleteEvent) -> None:
 		logger.info("User %d left, but was banned/kicked by an administrator manually, not auto-banning them.", ev.user_id)
 		return  # user was banned/kicked by an administrator manually, do not auto-ban them then.
 
-	logger.debug("No ban/kick audit log entry found for user %d, proceeding to auto-banning them.", ev.user_id)
-
-	reason = Data__.read_ban_reason(ev.guild_id)
-	await guild.ban(ev.user_id, reason=reason)
-	Data__.add_banned_user(
-		guild_id=ev.guild_id,
-		user_id=ev.user_id,
-		username=ev.user.username,
-		reason=reason,
+	δ = max(
+		Δ(seconds=5),
+		S.AUTO_BAN_GRACE_PERIOD / (30 if testmode() else 1),
+	)
+	logger.debug(
+		(
+			"‼️ No ban/kick audit log entry found for user %d from guild %d, proceeding to schedule an auto-ba(h)n of them"
+			" (they will be banned after %r if they dont rejoin)."
+		),
+		ev.user_id,
+		ev.guild_id,
+		δ,
+	)
+	logger.info(
+		"Preparing to ban user %d from guild %d for leaving the server, they have %r to rejoin to cancel their ban, after that they're banned.",
+		ev.user_id,
+		ev.guild_id,
+		δ,
 	)
 
-	logger.info("🔨 Banned user %d from guild %d for leaving the server.", ev.user_id, ev.guild_id)
+	async def _perform_ban_closure():
+		reason = Data__.read_ban_reason(ev.guild_id)
+		await guild.ban(ev.user_id, reason=reason)
+		Data__.add_banned_user(
+			guild_id=ev.guild_id,
+			user_id=ev.user_id,
+			username=ev.user.username,
+			reason=reason,
+		)
 
-	await discord_log__user_banned_for_leaving(bot=BOT, target=ev.old_member or ev.user, guild_id=ev.guild_id)
+		logger.info("🔨 Banned user %d from guild %d for leaving the server.", ev.user_id, ev.guild_id)
+
+		await discord_log__user_banned_for_leaving(bot=BOT, target=ev.old_member or ev.user, guild_id=ev.guild_id)
+
+	task_key = (ev.guild_id, ev.user_id)
+	task = asyncio.create_task(
+		defer_by_aiosleeping(
+			_perform_ban_closure,
+			δ=δ,
+		)
+	)
+
+	if old_task := PENDING_BAN_TASKS.get(task_key):
+		old_task.cancel()
+
+	PENDING_BAN_TASKS[task_key] = task
+	task.add_done_callback(lambda _: PENDING_BAN_TASKS.pop(task_key, None))
