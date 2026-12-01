@@ -1,7 +1,7 @@
 # vim: set ft=systemd:
 
 [Unit]
-Description=Protoban Bot Service (Production
+Description=Protoban Discord Bot
 After=network-online.target
 Wants=network-online.target
 
