@@ -1,0 +1,25 @@
+# vim: set ft=systemd:
+
+[Unit]
+Description=Protoban Bot Service (Production
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+User=user
+Group=user
+
+WorkingDirectory=/srv/protoban
+EnvironmentFile=/srv/protoban/token-prod.env
+ExecStart=/srv/protoban/.venv/bin/python3 -OO /srv/protoban/.venv/bin/protoban
+
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
