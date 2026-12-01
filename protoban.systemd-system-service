@@ -12,7 +12,7 @@ User=user
 Group=user
 
 WorkingDirectory=/srv/protoban
-EnvironmentFile=/srv/protoban/token-prod.env
+EnvironmentFile=/srv/protoban/env/token-prod.env
 ExecStart=/srv/protoban/.venv/bin/python3 -OO /srv/protoban/.venv/bin/protoban
 
 Restart=on-failure
