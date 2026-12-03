@@ -11,5 +11,10 @@ class S(_Scope):
 
 	TZ = dt.datetime.now().astimezone().tzinfo  # get the local timezone of the system running the bot
 
+	@classmethod
+	def tz_now(cls) -> dt.datetime:
+		"""Return `dt.datetime.now(tz=S.TZ)`."""
+		return dt.datetime.now(tz=cls.TZ)
+ 
 	AUTO_BAN_GRACE_PERIOD: Δ = Δ(minutes=5)
 	"""When a user is drafted for an auto-ban, instead of banning immediately give them chance to rejoin the server and avoid the ban. Ban them after this amount of time after they left the server and haven't rejoined within."""
